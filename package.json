@@ -1,0 +1,29 @@
+{
+  "name": "value-landscape-mapping-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A lab for mapping member values into 2D/3D landscape visualizations",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "npm run dev --workspace=@vlm/backend",
+    "dev:frontend": "npm run dev --workspace=@vlm/frontend",
+    "build": "npm run build --workspaces",
+    "test": "npm run test --workspaces",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "db:migrate": "npm run migrate --workspace=@vlm/backend",
+    "db:seed": "npm run seed --workspace=@vlm/backend",
+    "db:studio": "npm run studio --workspace=@vlm/backend"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  }
+}

@@ -1,0 +1,53 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Represents a dimension along which values are measured
+// e.g., "sustainability", "innovation", "collaboration"
+model ValueDimension {
+  id                  String   @id @default(uuid())
+  communityId         String
+  key                 String   // unique identifier like "sustainability"
+  name                String   // display name like "Environmental Sustainability"
+  descriptionMarkdown String   @db.Text
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([communityId, key])
+  @@index([communityId])
+}
+
+// Stores a member's scores across all value dimensions
+model MemberValueProfile {
+  id          String   @id @default(uuid())
+  memberId    String   // external member identifier
+  communityId String
+  scoresJson  String   @db.JsonB // { dimensionKey: score }
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([communityId, memberId])
+  @@index([communityId])
+  @@index([memberId])
+}
+
+// Stores the result of a dimensionality reduction projection
+model LandscapeProjection {
+  id              String   @id @default(uuid())
+  communityId     String
+  technique       String   // 'pca' | 'tsne' | 'umap' | 'mock'
+  coordinatesJson String   @db.JsonB // { memberId: [x, y] } or { memberId: [x, y, z] }
+  metadata        String?  @db.JsonB // additional info like explained variance, parameters
+  createdAt       DateTime @default(now())
+
+  @@index([communityId])
+  @@index([communityId, technique])
+}
