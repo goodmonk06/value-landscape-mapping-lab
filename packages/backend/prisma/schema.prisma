@@ -10,44 +10,279 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ============================================================================
+// CORE ENTITIES
+// ============================================================================
+
+// First-class community entity with full metadata
+model Community {
+  id          String   @id @default(uuid())
+  name        String
+  description String?  @db.Text
+  slug        String   @unique
+  settings    String?  @db.JsonB // community-specific configuration
+  status      String   @default("active") // active | archived
+  memberCount Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  dimensions      ValueDimension[]
+  profiles        MemberValueProfile[]
+  projections     LandscapeProjection[]
+  clusters        ValueCluster[]
+  tags            Tag[]
+  analysisJobs    AnalysisJob[]
+  snapshots       ProjectionSnapshot[]
+  dimensionSets   CommunityDimensionSet[]
+  memberNotes     MemberNote[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
 // Represents a dimension along which values are measured
-// e.g., "sustainability", "innovation", "collaboration"
 model ValueDimension {
-  id                  String   @id @default(uuid())
+  id                  String    @id @default(uuid())
   communityId         String
-  key                 String   // unique identifier like "sustainability"
-  name                String   // display name like "Environmental Sustainability"
-  descriptionMarkdown String   @db.Text
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  community           Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  key                 String
+  name                String
+  descriptionMarkdown String    @db.Text
+  minValue            Float     @default(0)
+  maxValue            Float     @default(10)
+  defaultValue        Float?
+  isActive            Boolean   @default(true)
+  sortOrder           Int       @default(0)
+  metadata            String?   @db.JsonB // custom properties
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@unique([communityId, key])
   @@index([communityId])
+  @@index([communityId, isActive])
 }
 
 // Stores a member's scores across all value dimensions
 model MemberValueProfile {
-  id          String   @id @default(uuid())
-  memberId    String   // external member identifier
+  id          String    @id @default(uuid())
+  memberId    String
   communityId String
-  scoresJson  String   @db.JsonB // { dimensionKey: score }
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  scoresJson  String    @db.JsonB // { dimensionKey: score }
+  metadata    String?   @db.JsonB // display name, avatar, custom fields
+  status      String    @default("active") // active | inactive
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  notes MemberNote[]
 
   @@unique([communityId, memberId])
   @@index([communityId])
   @@index([memberId])
+  @@index([communityId, status])
 }
 
 // Stores the result of a dimensionality reduction projection
 model LandscapeProjection {
-  id              String   @id @default(uuid())
+  id              String    @id @default(uuid())
   communityId     String
-  technique       String   // 'pca' | 'tsne' | 'umap' | 'mock'
-  coordinatesJson String   @db.JsonB // { memberId: [x, y] } or { memberId: [x, y, z] }
-  metadata        String?  @db.JsonB // additional info like explained variance, parameters
-  createdAt       DateTime @default(now())
+  community       Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  name            String? // optional name for this projection
+  technique       String // 'pca' | 'tsne' | 'umap' | 'mds' | 'mock'
+  dimensions      Int       @default(2) // 2 or 3
+  coordinatesJson String    @db.JsonB // { memberId: [x, y] }
+  metadata        String?   @db.JsonB // explained variance, parameters, etc.
+  status          String    @default("completed") // pending | completed | failed
+  profileCount    Int       @default(0)
+  createdAt       DateTime  @default(now())
+
+  // Relations
+  clusters  ValueCluster[]
+  snapshots ProjectionSnapshot[]
 
   @@index([communityId])
   @@index([communityId, technique])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// CLUSTERING & ANALYSIS
+// ============================================================================
+
+// Detected or manually curated clusters of members
+model ValueCluster {
+  id                String             @id @default(uuid())
+  communityId       String
+  community         Community          @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  projectionId      String?
+  projection        LandscapeProjection? @relation(fields: [projectionId], references: [id], onDelete: SetNull)
+  name              String
+  description       String?            @db.Text
+  algorithm         String // 'kmeans' | 'dbscan' | 'hierarchical' | 'manual'
+  memberIdsJson     String             @db.JsonB // array of member IDs
+  centroidJson      String?            @db.JsonB // cluster centroid coordinates
+  metadata          String?            @db.JsonB // algorithm parameters, silhouette score, etc.
+  color             String? // hex color for visualization
+  isArchived        Boolean            @default(false)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([communityId])
+  @@index([projectionId])
+  @@index([communityId, isArchived])
+}
+
+// Async job tracking for long-running operations
+model AnalysisJob {
+  id          String    @id @default(uuid())
+  communityId String
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  type        String // 'projection' | 'clustering' | 'snapshot' | 'batch_import'
+  status      String // 'pending' | 'running' | 'completed' | 'failed'
+  progress    Float     @default(0) // 0-100
+  params      String?   @db.JsonB // job parameters
+  result      String?   @db.JsonB // job result
+  error       String?   @db.Text // error message if failed
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([communityId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// Historical snapshots for time-series analysis
+model ProjectionSnapshot {
+  id                  String              @id @default(uuid())
+  communityId         String
+  community           Community           @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  projectionId        String
+  projection          LandscapeProjection @relation(fields: [projectionId], references: [id], onDelete: Cascade)
+  name                String
+  snapshotDate        DateTime
+  coordinatesJson     String              @db.JsonB // snapshot of coordinates
+  memberCount         Int
+  dimensionKeys       String              @db.JsonB // array of dimension keys at this time
+  clusterSummaryJson  String?             @db.JsonB // summary of clusters at this time
+  metadata            String?             @db.JsonB
+  createdAt           DateTime            @default(now())
+
+  @@index([communityId])
+  @@index([projectionId])
+  @@index([snapshotDate])
+}
+
+// ============================================================================
+// TEMPLATES & CONFIGURATION
+// ============================================================================
+
+// Pre-defined dimension templates
+model DimensionTemplate {
+  id                  String   @id @default(uuid())
+  name                String   @unique
+  description         String?  @db.Text
+  category            String // 'startup' | 'political' | 'personal' | 'organizational'
+  dimensionsJson      String   @db.JsonB // array of dimension definitions
+  isPublic            Boolean  @default(true)
+  usageCount          Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([category])
+  @@index([isPublic])
+}
+
+// Link between communities and dimension templates they use
+model CommunityDimensionSet {
+  id           String    @id @default(uuid())
+  communityId  String
+  community    Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  templateId   String?
+  name         String
+  dimensionIds String    @db.JsonB // array of ValueDimension IDs
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+
+  @@index([communityId])
+  @@index([communityId, isActive])
+}
+
+// ============================================================================
+// TAGGING & NOTES
+// ============================================================================
+
+// Flexible tagging system
+model Tag {
+  id          String    @id @default(uuid())
+  communityId String?
+  community   Community? @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  name        String
+  category    String // 'member' | 'dimension' | 'cluster' | 'general'
+  color       String?
+  targetType  String // 'member' | 'dimension' | 'cluster' | 'projection'
+  targetId    String
+  createdAt   DateTime  @default(now())
+
+  @@index([communityId])
+  @@index([targetType, targetId])
+  @@index([category])
+}
+
+// Qualitative notes about members
+model MemberNote {
+  id        String             @id @default(uuid())
+  profileId String
+  profile   MemberValueProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  communityId String
+  community   Community        @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  authorId  String // who wrote this note
+  content   String             @db.Text
+  isPrivate Boolean            @default(false)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@index([profileId])
+  @@index([communityId])
+  @@index([authorId])
+}
+
+// ============================================================================
+// INTEGRATIONS & EVENTS
+// ============================================================================
+
+// External system integrations
+model Integration {
+  id          String   @id @default(uuid())
+  name        String
+  type        String // 'webhook' | 'api' | 'oauth'
+  config      String   @db.JsonB // credentials, endpoints, etc.
+  status      String   @default("active") // active | paused | failed
+  lastSyncAt  DateTime?
+  errorCount  Int      @default(0)
+  metadata    String?  @db.JsonB
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([type])
+  @@index([status])
+}
+
+// Domain events log
+model DomainEvent {
+  id          String   @id @default(uuid())
+  eventType   String // 'community.created' | 'profile.updated' | 'cluster.detected'
+  aggregateId String // ID of the entity
+  payload     String   @db.JsonB
+  metadata    String?  @db.JsonB // user, IP, etc.
+  processedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([eventType])
+  @@index([aggregateId])
+  @@index([createdAt])
+  @@index([processedAt])
 }
